@@ -31,14 +31,16 @@ void Check(string name, bool pass, string evidence = "")
 }
 
 // ── Part A: Live loopback read-only MCP bridge ─────────────────────────────
-
-ShieldsUpAgentBridge.Wire();
+// Use an isolated scratch root under GetTempPath() (redirected into .citmp by
+// local-ci.ps1) so the self-test runs non-elevated even after Shields Up has
+// hardened %ProgramData%\ShieldsUp (Admins/SYSTEM write, Users read-only) and
+// never collides with a live session.json.
+string testRoot = Path.Combine(Path.GetTempPath(), "shieldsup-selftest-" + Guid.NewGuid().ToString("N"));
+string sessionPath = Path.Combine(testRoot, "agent", "session.json");
+ShieldsUpAgentBridge.Wire(testRoot);
 var (ok, message) = ShieldsUpAgentBridge.Start();
 Check("1a session starts", ok, message);
 
-string sessionPath = Path.Combine(
-    Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData),
-    "ShieldsUp", "agent", "session.json");
 var session = JsonNode.Parse(File.Exists(sessionPath) ? File.ReadAllText(sessionPath) : "{}") as JsonObject;
 Check("1b session.json carries this pid, port 4786x, mutating off",
     session?["pid"]?.GetValue<int>() == Environment.ProcessId &&
@@ -122,6 +124,7 @@ Check("5a mutating-looking tool is unknown on this surface",
 
 ShieldsUpAgentBridge.Stop();
 Check("6a Stop removes the session file", !File.Exists(sessionPath));
+try { if (Directory.Exists(testRoot)) Directory.Delete(testRoot, recursive: true); } catch { }
 
 // ── Part B: Security, reliability & hardening unit checks ──────────────────
 

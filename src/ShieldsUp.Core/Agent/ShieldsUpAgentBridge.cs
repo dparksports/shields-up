@@ -25,18 +25,18 @@ namespace ShieldsUp.Core.Agent
         private static readonly string[] VpnServices = { "RasMan", "IKEEXT", "PolicyAgent", "RemoteAccess" };
         private const string UsageDataTaskPath = @"\Microsoft\Windows\Flighting\FeatureConfig\UsageDataReceiver";
 
-        private static AppIdentity Identity() => new(
+        private static AppIdentity Identity(string dataRootOverride = null) => new(
             "Shields Up",
-            AppPaths.DataRoot,
+            string.IsNullOrWhiteSpace(dataRootOverride) ? AppPaths.DataRoot : dataRootOverride,
             "AC-BLOCK-IP ",
             "AC-BLOCK-APP ",
             null,
             47861,
             "shieldsup");
 
-        public static void Wire() =>
+        public static void Wire(string dataRootOverride = null) =>
             AutoCommand.Engines.Bridge.AgentBridgeService.Shared =
-                new AutoCommand.Engines.Bridge.AgentBridgeService(Identity(), new SuAgentTools());
+                new AutoCommand.Engines.Bridge.AgentBridgeService(Identity(dataRootOverride), new SuAgentTools());
 
         public static AutoCommand.Engines.Bridge.AgentBridgeService Instance =>
             AutoCommand.Engines.Bridge.AgentBridgeService.Shared;
