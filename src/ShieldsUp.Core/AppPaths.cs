@@ -26,6 +26,8 @@ public static class AppPaths
     public static string NameResolutionDoorsPath => Path.Combine(DataRoot, "name-resolution-doors.json");
     public static string StartupStatePath => Path.Combine(DataRoot, "startup-state.json");
     public static string AccountsStatePath => Path.Combine(DataRoot, "account-state.json");
+    public static string DriverWuStatePath => Path.Combine(DataRoot, "driver-wu-state.json");
+    public static string DriverBackupsDir => Path.Combine(DataRoot, "driver-backups");
 
     public static string CrashLogPath => Path.Combine(AppContext.BaseDirectory, "crash.log");
 

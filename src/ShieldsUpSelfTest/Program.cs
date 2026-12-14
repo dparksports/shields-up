@@ -1,9 +1,9 @@
 // Shields Up self-test suite:
 //   Part A (live loopback MCP bridge):
-//     1. session.json appears in %ProgramData%\ShieldsUp\agent\ with this pid and mutatingAllowed=false
+//     1. session.json appears in scratch root with this pid and mutatingAllowed=false
 //     2. initialize handshake answers as shieldsup
-//     3. tools/list exposes the 4 read-only tools (firewall summary/rules + shieldsup_status + startup_status)
-//     4. tools/call exercises all 4 read-only tools over HTTP/1.1 JSON-RPC
+//     3. tools/list exposes the 5 read-only tools (firewall summary/rules + shieldsup_status + startup_status + third_party_drivers)
+//     4. tools/call exercises all 5 read-only tools over HTTP/1.1 JSON-RPC
 //     5. mutating tool names are rejected as unknown
 //     6. Stop removes session.json
 //   Part B (security, reliability & hardening unit invariants):
@@ -13,6 +13,7 @@
 //    10. StartupSurfaceService.ClassifyTask & KindOfLocation
 //    11. ServiceHelper.ResolveRestoreStartType (Auto vs Manual/null) & ProcessRunner.ResolveTool System32 pinning
 //    12. TelemetryRulesService (11 rules incl. 3 Search/Bing feature toggles + registry/JSON write allow-list guards)
+//    13. DriverCleanupService (oem#.inf validation, XML/text pnputil parsers, critical vs safe driver classification)
 using System;
 using System.IO;
 using System.Linq;
@@ -78,8 +79,8 @@ Check("2a handshake answers as shieldsup",
 
 var list = JsonNode.Parse(Post("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")) as JsonObject;
 var names = (list?["result"]?["tools"] as JsonArray)?.Select(t => t["name"].GetValue<string>()).OrderBy(x => x).ToList();
-var expectedTools = new[] { "get_firewall_summary", "get_shieldsup_status", "get_startup_status", "list_firewall_rules" };
-Check("3a tools/list exposes the 4 read-only tools",
+var expectedTools = new[] { "get_firewall_summary", "get_shieldsup_status", "get_startup_status", "list_firewall_rules", "list_third_party_drivers" };
+Check("3a tools/list exposes the 5 read-only tools",
     names != null && names.SequenceEqual(expectedTools),
     names != null ? string.Join(",", names) : "no tools");
 
@@ -114,6 +115,16 @@ Check("4d get_startup_status returns logon + classified task counts",
     (startupBody?["windows_inbox_task_count"]?.GetValue<int>() ?? -1) >= 0 &&
     (startupBody?["third_party_task_count"]?.GetValue<int>() ?? -1) >= 0,
     $"inbox={startupBody?["windows_inbox_task_count"]}, thirdParty={startupBody?["third_party_task_count"]}");
+
+var drvCall = JsonNode.Parse(Post("{\"jsonrpc\":\"2.0\",\"id\":61,\"method\":\"tools/call\"," +
+    "\"params\":{\"name\":\"list_third_party_drivers\",\"arguments\":{}}}")) as JsonObject;
+var drvBody = drvCall?["result"]?["structuredContent"] as JsonObject;
+Check("4e list_third_party_drivers returns Driver Store inventory + WU policy flags",
+    drvCall?["result"]?["isError"]?.GetValue<bool>() == false &&
+    drvBody?["drivers"] is JsonArray &&
+    drvBody?["wu_exclude_drivers"] != null &&
+    drvBody?["auto_device_install_off"] != null,
+    $"count={drvBody?["count"]}");
 
 var noMut = JsonNode.Parse(Post("{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\"," +
     "\"params\":{\"name\":\"apply_profile\",\"arguments\":{}}}")) as JsonObject;
@@ -198,6 +209,102 @@ Check("12b TelemetryRulesService registry & JSON write allow-lists enforce confi
     !TelemetryRulesService.IsRegistryWriteAllowed(@"HKCU\Software\Microsoft\Windows\CurrentVersion\Run") &&
     TelemetryRulesService.IsJsonPathAllowed(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Code", "User", "settings.json")) &&
     !TelemetryRulesService.IsJsonPathAllowed(Path.Combine(sys32, "drivers", "etc", "hosts")));
+
+Check("13a DriverCleanupService oem#.inf and InstanceId validation rejects inbox/injection inputs",
+    DriverCleanupService.IsValidOemInfName("oem5.inf") &&
+    DriverCleanupService.IsValidOemInfName("OEM123.INF") &&
+    !DriverCleanupService.IsValidOemInfName("usb.inf") &&
+    !DriverCleanupService.IsValidOemInfName(@"..\oem5.inf") &&
+    !DriverCleanupService.IsValidOemInfName("oem5.inf /force & calc") &&
+    DriverCleanupService.IsValidInstanceId(@"USB\VID_04E8&PID_6860\R5CT123456") &&
+    !DriverCleanupService.IsValidInstanceId("USB\\VID_04E8\" /force"));
+
+string samplePnpXml = """
+<?xml version="1.0" encoding="utf-8"?>
+<PnpUtil Version="10.0.26300" Command="/enum-drivers /devices /format xml">
+  <Driver DriverName="oem5.inf">
+    <OriginalName>ssudbus.inf</OriginalName>
+    <ProviderName>SAMSUNG Electronics Co., Ltd. </ProviderName>
+    <ClassName>USB</ClassName>
+    <ClassGuid>{36fc9e60-c465-11cf-8056-444553540000}</ClassGuid>
+    <DriverVersion>04/08/2026 2.21.4.0</DriverVersion>
+    <SignerName>Microsoft Windows Hardware Compatibility Publisher</SignerName>
+    <Devices>
+      <Device InstanceId="USB\VID_04E8&amp;PID_6860\ABC123">
+        <DeviceDescription>SAMSUNG Mobile USB Composite Device</DeviceDescription>
+        <Status>Disconnected</Status>
+      </Device>
+    </Devices>
+  </Driver>
+  <Driver DriverName="oem12.inf">
+    <OriginalName>nv_dispi.inf</OriginalName>
+    <ProviderName>NVIDIA</ProviderName>
+    <ClassName>Display</ClassName>
+    <ClassGuid>{4d36e968-e325-11ce-bfc1-08002be10318}</ClassGuid>
+    <DriverVersion>07/22/2026 32.0.15.6000</DriverVersion>
+    <SignerName>Microsoft Windows Hardware Compatibility Publisher</SignerName>
+    <Devices>
+      <Device InstanceId="PCI\VEN_10DE&amp;DEV_2684\4&amp;1234">
+        <DeviceDescription>NVIDIA GeForce RTX</DeviceDescription>
+        <Status>Started</Status>
+      </Device>
+    </Devices>
+  </Driver>
+</PnpUtil>
+""";
+var parsedXml = DriverCleanupService.ParsePnpUtilXml(samplePnpXml);
+var samsungXml = parsedXml.FirstOrDefault(d => d.PublishedName == "oem5.inf");
+var nvidiaXml = parsedXml.FirstOrDefault(d => d.PublishedName == "oem12.inf");
+Check("13b DriverCleanupService.ParsePnpUtilXml parses packages, trims provider, classifies ghost vs critical",
+    parsedXml.Count == 2 &&
+    samsungXml != null &&
+    samsungXml.ProviderName == "SAMSUNG Electronics Co., Ltd." &&
+    samsungXml.ActiveCount == 0 && samsungXml.GhostCount == 1 &&
+    samsungXml.SafetyTier == DriverCleanupService.DriverSafetyTier.Unused &&
+    nvidiaXml != null &&
+    nvidiaXml.ActiveCount == 1 &&
+    nvidiaXml.SafetyTier == DriverCleanupService.DriverSafetyTier.Critical);
+
+string samplePnpText = """
+Microsoft PnP Utility
+
+Published Name:     oem5.inf
+Original Name:      ssudbus.inf
+Provider Name:      SAMSUNG Electronics Co., Ltd.
+Class Name:         USB
+Class GUID:         {36fc9e60-c465-11cf-8056-444553540000}
+Driver Version:     04/08/2026 2.21.4.0
+Signer Name:        Microsoft Windows Hardware Compatibility Publisher
+Devices:
+    Instance ID:        USB\VID_04E8&PID_6860\ABC123
+    Device Description: SAMSUNG Mobile USB Composite Device
+    Status:             Disconnected
+""";
+var parsedTxt = DriverCleanupService.ParsePnpUtilText(samplePnpText);
+Check("13c DriverCleanupService.ParsePnpUtilText fallback parses plain-text pnputil output",
+    parsedTxt.Count == 1 &&
+    parsedTxt[0].PublishedName == "oem5.inf" &&
+    parsedTxt[0].OriginalName == "ssudbus.inf" &&
+    parsedTxt[0].GhostCount == 1 &&
+    parsedTxt[0].SafetyTier == DriverCleanupService.DriverSafetyTier.Unused);
+
+var activePhone = DriverCleanupService.ClassifySafety(
+    "USB", "{36fc9e60-c465-11cf-8056-444553540000}",
+    new[] { new DriverCleanupService.BoundDevice(@"USB\VID_04E8&PID_6860\123", "SAMSUNG Mobile USB", "Started") });
+var activeUsbHost = DriverCleanupService.ClassifySafety(
+    "USB", "{36fc9e60-c465-11cf-8056-444553540000}",
+    new[] { new DriverCleanupService.BoundDevice(@"PCI\VEN_8086&DEV_7AE0\3&1158", "Intel USB 3.20 eXtensible Host Controller", "Started") });
+var unusedNet = DriverCleanupService.ClassifySafety(
+    "Net", "{4d36e972-e325-11ce-bfc1-08002be10318}",
+    Array.Empty<DriverCleanupService.BoundDevice>());
+var activePhysicalNic = DriverCleanupService.ClassifySafety(
+    "Net", "{4d36e972-e325-11ce-bfc1-08002be10318}",
+    new[] { new DriverCleanupService.BoundDevice(@"PCI\VEN_8086&DEV_15F3\4&123", "Intel Ethernet Controller", "Started") });
+Check("13d DriverCleanupService.ClassifySafety distinguishes peripheral USB from PCI USB host controllers and unused vs active NICs",
+    activePhone.Tier == DriverCleanupService.DriverSafetyTier.ActivePeripheral &&
+    activeUsbHost.Tier == DriverCleanupService.DriverSafetyTier.Critical &&
+    unusedNet.Tier == DriverCleanupService.DriverSafetyTier.Unused &&
+    activePhysicalNic.Tier == DriverCleanupService.DriverSafetyTier.Critical);
 
 Console.WriteLine(failures == 0 ? "SHIELDS UP SELF-TEST PASSED" : $"SELF-TEST FAILED ({failures} check(s))");
 return failures == 0 ? 0 : 1;

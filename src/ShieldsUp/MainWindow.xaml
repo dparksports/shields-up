@@ -70,6 +70,11 @@
                     <FontIcon Glyph="&#x1F4E6;" FontFamily="Segoe UI Emoji" />
                 </NavigationViewItem.Icon>
             </NavigationViewItem>
+            <NavigationViewItem Content="Drivers" Tag="Drivers">
+                <NavigationViewItem.Icon>
+                    <FontIcon Glyph="&#x1F50C;" FontFamily="Segoe UI Emoji" />
+                </NavigationViewItem.Icon>
+            </NavigationViewItem>
             <NavigationViewItem Content="Telemetry" Tag="Telemetry">
                 <NavigationViewItem.Icon>
                     <FontIcon Glyph="&#x1F4CA;" FontFamily="Segoe UI Emoji" />

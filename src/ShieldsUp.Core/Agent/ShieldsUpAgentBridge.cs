@@ -62,7 +62,8 @@ namespace ShieldsUp.Core.Agent
                     "get_firewall_summary",
                     "list_firewall_rules",
                     "get_shieldsup_status",
-                    "get_startup_status"
+                    "get_startup_status",
+                    "list_third_party_drivers"
                 };
 
             public string ListTools(bool allowMutating) =>
@@ -82,7 +83,12 @@ namespace ShieldsUp.Core.Agent
                         "IPv6, UAC strictness, LSA PPL, and leftover setup accounts & orphaned profiles. Read-only."),
                     ToolDescriptor("get_startup_status",
                         "Persistent logon items (Run keys, Startup folders, plus snapshotted-disabled " +
-                        "entries) and scheduled tasks classified into Third-party vs Windows inbox. Read-only."))
+                        "entries) and scheduled tasks classified into Third-party vs Windows inbox. Read-only."),
+                    ToolDescriptor("list_third_party_drivers",
+                        "Third-party Driver Store packages (oem*.inf) with bound connected & ghost devices, " +
+                        "safety tier (Unused / ActivePeripheral / Critical), and Windows Update driver-exclusion " +
+                        "policy status. Args: contains (optional case-insensitive filter). Read-only — removal " +
+                        "and backups stay in the app's Drivers page."))
                 .ToJsonString();
 
             public IAgentTool Find(string name, bool allowMutating) =>
@@ -90,6 +96,7 @@ namespace ShieldsUp.Core.Agent
                 : name == "list_firewall_rules" ? new SuTool(name, Rules)
                 : name == "get_shieldsup_status" ? new SuTool(name, _ => ShieldsUpStatus())
                 : name == "get_startup_status" ? new SuTool(name, _ => StartupStatus())
+                : name == "list_third_party_drivers" ? new SuTool(name, ThirdPartyDrivers)
                 : null;
 
             public string BuildMonitorSnapshot() => null;
@@ -311,6 +318,56 @@ namespace ShieldsUp.Core.Agent
                 ["third_party_task_count"] = thirdParty.Count,
                 ["windows_inbox_task_count"] = inboxCount,
                 ["third_party_tasks"] = tpArr,
+            });
+        }
+
+        private static string ThirdPartyDrivers(string argsJson)
+        {
+            string contains = null;
+            try
+            {
+                var a = JsonNode.Parse(argsJson ?? "{}") as JsonObject;
+                contains = a?["contains"]?.GetValue<string>();
+            }
+            catch { }
+
+            var drivers = DriverCleanupService.ListDrivers();
+            if (!string.IsNullOrWhiteSpace(contains))
+            {
+                drivers = drivers.Where(d =>
+                    d.PublishedName.Contains(contains, StringComparison.OrdinalIgnoreCase) ||
+                    d.OriginalName.Contains(contains, StringComparison.OrdinalIgnoreCase) ||
+                    d.ProviderName.Contains(contains, StringComparison.OrdinalIgnoreCase) ||
+                    d.ClassName.Contains(contains, StringComparison.OrdinalIgnoreCase)).ToList();
+            }
+
+            var policy = DriverCleanupService.GetWuPolicyStatus();
+            var arr = new JsonArray();
+            foreach (var d in drivers.Take(300))
+            {
+                arr.Add(new JsonObject
+                {
+                    ["published_name"] = d.PublishedName,
+                    ["original_name"] = d.OriginalName,
+                    ["provider"] = d.ProviderName,
+                    ["class"] = d.ClassName,
+                    ["version"] = d.DriverVersion,
+                    ["safety_tier"] = d.SafetyTier.ToString(),
+                    ["active_devices"] = d.ActiveCount,
+                    ["ghost_devices"] = d.GhostCount,
+                    ["devices_summary"] = d.DevicesSummary,
+                });
+            }
+
+            return ToJson(new JsonObject
+            {
+                ["type"] = "third_party_drivers",
+                ["count"] = drivers.Count,
+                ["unused_or_ghost_count"] = drivers.Count(d => d.SafetyTier == DriverCleanupService.DriverSafetyTier.Unused),
+                ["wu_exclude_drivers"] = policy.ExcludeWuDrivers,
+                ["auto_device_install_off"] = policy.AutoDeviceInstallOff,
+                ["drivers"] = arr,
+                ["note"] = "Read-only inventory. Driver backup, uninstall, restore, and WU toggles stay in the app's Drivers page.",
             });
         }
     }

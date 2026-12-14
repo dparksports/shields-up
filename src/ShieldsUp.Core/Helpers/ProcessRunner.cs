@@ -89,6 +89,9 @@ namespace ShieldsUp.Core.Helpers
         }
 
         public static (string Output, string Error, int ExitCode) RunWithDetails(string fileName, string arguments)
+            => RunWithDetails(fileName, arguments, null);
+
+        public static (string Output, string Error, int ExitCode) RunWithDetails(string fileName, string arguments, Encoding outputEncoding)
         {
             fileName = ResolveTool(fileName);
             var proc = new Process
@@ -103,6 +106,11 @@ namespace ShieldsUp.Core.Helpers
                     CreateNoWindow = true
                 }
             };
+            if (outputEncoding != null)
+            {
+                proc.StartInfo.StandardOutputEncoding = outputEncoding;
+                proc.StartInfo.StandardErrorEncoding = outputEncoding;
+            }
             proc.Start();
             // Read both pipes concurrently — sequential ReadToEnd calls
             // deadlock when the child fills the second pipe first.
