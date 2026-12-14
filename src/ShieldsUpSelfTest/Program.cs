@@ -255,15 +255,18 @@ string samplePnpXml = """
 var parsedXml = DriverCleanupService.ParsePnpUtilXml(samplePnpXml);
 var samsungXml = parsedXml.FirstOrDefault(d => d.PublishedName == "oem5.inf");
 var nvidiaXml = parsedXml.FirstOrDefault(d => d.PublishedName == "oem12.inf");
-Check("13b DriverCleanupService.ParsePnpUtilXml parses packages, trims provider, classifies ghost vs critical",
+Check("13b DriverCleanupService.ParsePnpUtilXml parses packages, trims provider, labels usage clearly",
     parsedXml.Count == 2 &&
     samsungXml != null &&
     samsungXml.ProviderName == "SAMSUNG Electronics Co., Ltd." &&
     samsungXml.ActiveCount == 0 && samsungXml.GhostCount == 1 &&
     samsungXml.SafetyTier == DriverCleanupService.DriverSafetyTier.Unused &&
+    samsungXml.SafetyLabel == "Disconnected (1)" &&
     nvidiaXml != null &&
     nvidiaXml.ActiveCount == 1 &&
-    nvidiaXml.SafetyTier == DriverCleanupService.DriverSafetyTier.Critical);
+    nvidiaXml.SafetyTier == DriverCleanupService.DriverSafetyTier.Critical &&
+    nvidiaXml.ProtectedRole == "Display" &&
+    nvidiaXml.SafetyLabel == "In use · Display");
 
 string samplePnpText = """
 Microsoft PnP Utility
@@ -300,11 +303,15 @@ var unusedNet = DriverCleanupService.ClassifySafety(
 var activePhysicalNic = DriverCleanupService.ClassifySafety(
     "Net", "{4d36e972-e325-11ce-bfc1-08002be10318}",
     new[] { new DriverCleanupService.BoundDevice(@"PCI\VEN_8086&DEV_15F3\4&123", "Intel Ethernet Controller", "Started") });
-Check("13d DriverCleanupService.ClassifySafety distinguishes peripheral USB from PCI USB host controllers and unused vs active NICs",
+var activeInput = DriverCleanupService.ClassifySafety(
+    "HIDClass", "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}",
+    new[] { new DriverCleanupService.BoundDevice(@"USB\VID_046D&PID_C52B\123", "Logitech USB Input Device", "Started") });
+Check("13d DriverCleanupService.ClassifySafety distinguishes peripheral USB from PCI USB host controllers, active input, and unused vs active NICs",
     activePhone.Tier == DriverCleanupService.DriverSafetyTier.ActivePeripheral &&
-    activeUsbHost.Tier == DriverCleanupService.DriverSafetyTier.Critical &&
+    activeUsbHost.Tier == DriverCleanupService.DriverSafetyTier.Critical && activeUsbHost.ProtectedRole == "USB Host" &&
+    activeInput.Tier == DriverCleanupService.DriverSafetyTier.Critical && activeInput.ProtectedRole == "Input" &&
     unusedNet.Tier == DriverCleanupService.DriverSafetyTier.Unused &&
-    activePhysicalNic.Tier == DriverCleanupService.DriverSafetyTier.Critical);
+    activePhysicalNic.Tier == DriverCleanupService.DriverSafetyTier.Critical && activePhysicalNic.ProtectedRole == "Network");
 
 Console.WriteLine(failures == 0 ? "SHIELDS UP SELF-TEST PASSED" : $"SELF-TEST FAILED ({failures} check(s))");
 return failures == 0 ? 0 : 1;

@@ -56,13 +56,18 @@ public static class DriverCleanupService
         public int ActiveCount => Devices.Count(d => d.IsActive);
         public int GhostCount => Devices.Count(d => !d.IsActive);
         public DriverSafetyTier SafetyTier { get; init; }
+        public string ProtectedRole { get; init; } = "";
         public string SafetyReason { get; init; } = "";
 
         public string SafetyLabel => SafetyTier switch
         {
-            DriverSafetyTier.Critical => $"⚠ Critical ({ActiveCount} active)",
-            DriverSafetyTier.ActivePeripheral => $"Active ({ActiveCount}" + (GhostCount > 0 ? $", {GhostCount} ghost)" : ")"),
-            _ => GhostCount > 0 ? $"Ghost only ({GhostCount})" : "Unused"
+            DriverSafetyTier.Critical => string.IsNullOrEmpty(ProtectedRole)
+                ? $"In use · Core ({ActiveCount})"
+                : $"In use · {ProtectedRole}",
+            DriverSafetyTier.ActivePeripheral => GhostCount > 0
+                ? $"In use ({ActiveCount}, {GhostCount} off)"
+                : $"In use ({ActiveCount})",
+            _ => GhostCount > 0 ? $"Disconnected ({GhostCount})" : "Unused"
         };
 
         public string DevicesSummary
@@ -160,56 +165,69 @@ public static class DriverCleanupService
         return instanceId.Contains('\\');
     }
 
-    // System-critical Setup Class GUIDs (when actively bound to a Started device)
-    private static readonly HashSet<string> CriticalClassGuids = new(StringComparer.OrdinalIgnoreCase)
+    // System-critical Setup Class GUIDs -> user-facing hardware role
+    private static readonly Dictionary<string, (string Role, string Impact)> CriticalClassGuids = new(StringComparer.OrdinalIgnoreCase)
     {
-        "{4d36e97d-e325-11ce-bfc1-08002be10318}", // System (chipset, ACPI, bridges, MEI)
-        "{4d36e967-e325-11ce-bfc1-08002be10318}", // DiskDrive
-        "{4d36e97b-e325-11ce-bfc1-08002be10318}", // SCSIAdapter / NVMe / Storage controllers
-        "{4d36e96a-e325-11ce-bfc1-08002be10318}", // HDC (IDE/ATA/ATAPI)
-        "{4d36e968-e325-11ce-bfc1-08002be10318}", // Display (GPU)
-        "{4d36e96b-e325-11ce-bfc1-08002be10318}", // Keyboard
-        "{4d36e96f-e325-11ce-bfc1-08002be10318}", // Mouse
-        "{745a17a0-74d3-11d0-b6fe-00a0c90f57da}", // HIDClass (active input devices)
-        "{d94ee5d8-d189-4994-83d2-f68d7d41b0e6}", // SecurityDevices (TPM)
-        "{f2e7dd72-6468-4e36-b6f1-6488f42c1b52}", // Firmware
-        "{50127dc3-0f36-415e-a6cc-4cb3be910b65}", // Processor
+        ["{4d36e97d-e325-11ce-bfc1-08002be10318}"] = ("System", "uninstalling may destabilize Windows or affect boot"),
+        ["{4d36e967-e325-11ce-bfc1-08002be10318}"] = ("Storage", "uninstalling may cause disk errors or prevent Windows from booting"),
+        ["{4d36e97b-e325-11ce-bfc1-08002be10318}"] = ("Storage", "uninstalling may cause disk errors or prevent Windows from booting"),
+        ["{4d36e96a-e325-11ce-bfc1-08002be10318}"] = ("Storage", "uninstalling may cause disk errors or prevent Windows from booting"),
+        ["{4d36e968-e325-11ce-bfc1-08002be10318}"] = ("Display", "uninstalling may cause a black screen or drop to basic display until reboot"),
+        ["{4d36e96b-e325-11ce-bfc1-08002be10318}"] = ("Input", "uninstalling may disconnect your keyboard until replugged or rebooted"),
+        ["{4d36e96f-e325-11ce-bfc1-08002be10318}"] = ("Input", "uninstalling may disconnect your mouse until replugged or rebooted"),
+        ["{745a17a0-74d3-11d0-b6fe-00a0c90f57da}"] = ("Input", "uninstalling may disconnect your mouse, keyboard, or USB receiver until replugged or rebooted"),
+        ["{d94ee5d8-d189-4994-83d2-f68d7d41b0e6}"] = ("Security", "uninstalling may disrupt TPM / Windows security features"),
+        ["{f2e7dd72-6468-4e36-b6f1-6488f42c1b52}"] = ("Firmware", "uninstalling may disrupt system firmware management"),
+        ["{50127dc3-0f36-415e-a6cc-4cb3be910b65}"] = ("System", "uninstalling may destabilize Windows or affect boot"),
     };
 
-    private static readonly HashSet<string> CriticalClassNames = new(StringComparer.OrdinalIgnoreCase)
+    private static readonly Dictionary<string, (string Role, string Impact)> CriticalClassNames = new(StringComparer.OrdinalIgnoreCase)
     {
-        "System", "DiskDrive", "SCSIAdapter", "HDC", "Display",
-        "Keyboard", "Mouse", "HIDClass", "SecurityDevices", "Firmware", "Processor"
+        ["System"] = ("System", "uninstalling may destabilize Windows or affect boot"),
+        ["DiskDrive"] = ("Storage", "uninstalling may cause disk errors or prevent Windows from booting"),
+        ["SCSIAdapter"] = ("Storage", "uninstalling may cause disk errors or prevent Windows from booting"),
+        ["HDC"] = ("Storage", "uninstalling may cause disk errors or prevent Windows from booting"),
+        ["Display"] = ("Display", "uninstalling may cause a black screen or drop to basic display until reboot"),
+        ["Keyboard"] = ("Input", "uninstalling may disconnect your keyboard until replugged or rebooted"),
+        ["Mouse"] = ("Input", "uninstalling may disconnect your mouse until replugged or rebooted"),
+        ["HIDClass"] = ("Input", "uninstalling may disconnect your mouse, keyboard, or USB receiver until replugged or rebooted"),
+        ["SecurityDevices"] = ("Security", "uninstalling may disrupt TPM / Windows security features"),
+        ["Firmware"] = ("Firmware", "uninstalling may disrupt system firmware management"),
+        ["Processor"] = ("System", "uninstalling may destabilize Windows or affect boot"),
     };
 
     /// <summary>
     /// Pure safety classification for a Driver Store package.
-    ///   - 0 Started devices -> Unused (safe to remove; ghost devices or pure leftover)
-    ///   - Active device on a critical hardware class (storage, display, input, chipset,
-    ///     PCI USB host controller, physical PCI/USB network adapter) -> Critical
-    ///   - Active device on a non-critical peripheral class -> ActivePeripheral
+    ///   - 0 Started devices -> Unused (safe to remove; disconnected/ghost devices or pure leftover)
+    ///   - Active device on essential hardware (storage, display, input, chipset,
+    ///     PCI USB host controller, physical PCI/USB network adapter) -> Critical (protected from batch removal)
+    ///   - Active device on a non-core peripheral class -> ActivePeripheral
     /// </summary>
-    public static (DriverSafetyTier Tier, string Reason) ClassifySafety(
+    public static (DriverSafetyTier Tier, string ProtectedRole, string Reason) ClassifySafety(
         string className, string classGuid, IReadOnlyList<BoundDevice> devices)
     {
         var active = devices?.Where(d => d.IsActive).ToList() ?? new List<BoundDevice>();
         if (active.Count == 0)
         {
             int ghosts = devices?.Count ?? 0;
-            return (DriverSafetyTier.Unused,
+            return (DriverSafetyTier.Unused, "",
                 ghosts > 0
-                    ? $"No active devices ({ghosts} disconnected/ghost device(s)) — safe to remove"
-                    : "Not used by any device — safe leftover to remove");
+                    ? $"Not currently connected ({ghosts} disconnected device(s)) — safe leftover to remove."
+                    : "Not used by any device — safe leftover to remove.");
         }
 
         string cls = (className ?? "").Trim();
         string guid = (classGuid ?? "").Trim();
 
-        if ((!string.IsNullOrEmpty(guid) && CriticalClassGuids.Contains(guid)) ||
-            (!string.IsNullOrEmpty(cls) && CriticalClassNames.Contains(cls)))
+        if (!string.IsNullOrEmpty(guid) && CriticalClassGuids.TryGetValue(guid, out var byGuid))
         {
-            return (DriverSafetyTier.Critical,
-                $"Actively driving critical hardware ({(string.IsNullOrEmpty(cls) ? guid : cls)}) — removing may break display, input, storage, or boot");
+            return (DriverSafetyTier.Critical, byGuid.Role,
+                $"Currently driving your {byGuid.Role} hardware — {byGuid.Impact}.");
+        }
+        if (!string.IsNullOrEmpty(cls) && CriticalClassNames.TryGetValue(cls, out var byName))
+        {
+            return (DriverSafetyTier.Critical, byName.Role,
+                $"Currently driving your {byName.Role} hardware — {byName.Impact}.");
         }
 
         // USB host controllers live under PCI\VEN_...; USB function drivers (e.g. Samsung Mobile USB) live under USB\VID_...
@@ -219,8 +237,8 @@ public static class DriverCleanupService
             if (active.Any(d => d.InstanceId.StartsWith(@"PCI\", StringComparison.OrdinalIgnoreCase) ||
                                 d.InstanceId.StartsWith(@"ACPI\", StringComparison.OrdinalIgnoreCase)))
             {
-                return (DriverSafetyTier.Critical,
-                    "Actively driving a USB host controller — removing may disconnect all USB ports");
+                return (DriverSafetyTier.Critical, "USB Host",
+                    "Currently driving a USB Host controller — uninstalling may disconnect all USB ports.");
             }
         }
 
@@ -231,13 +249,13 @@ public static class DriverCleanupService
             if (active.Any(d => d.InstanceId.StartsWith(@"PCI\", StringComparison.OrdinalIgnoreCase) ||
                                 d.InstanceId.StartsWith(@"USB\", StringComparison.OrdinalIgnoreCase)))
             {
-                return (DriverSafetyTier.Critical,
-                    "Actively driving a physical network adapter — removing may drop network connectivity");
+                return (DriverSafetyTier.Critical, "Network",
+                    "Currently driving a physical Network adapter — uninstalling may drop your network connection.");
             }
         }
 
-        return (DriverSafetyTier.ActivePeripheral,
-            $"Currently in use by {active.Count} active device(s) — uninstalling will disconnect them");
+        return (DriverSafetyTier.ActivePeripheral, "",
+            $"Currently in use by {active.Count} active device(s) — uninstalling will disconnect them.");
     }
 
     // ── Pure parsers (XML primary, text fallback) ───────────────────────────
@@ -282,7 +300,7 @@ public static class DriverCleanupService
                 }
             }
 
-            var (tier, reason) = ClassifySafety(cls, guid, devices);
+            var (tier, role, reason) = ClassifySafety(cls, guid, devices);
             results.Add(new DriverPackageItem
             {
                 PublishedName = pub,
@@ -294,6 +312,7 @@ public static class DriverCleanupService
                 SignerName = signer,
                 Devices = devices,
                 SafetyTier = tier,
+                ProtectedRole = role,
                 SafetyReason = reason
             });
         }
@@ -327,7 +346,7 @@ public static class DriverCleanupService
             if (!string.IsNullOrEmpty(pub) && IsValidOemInfName(pub))
             {
                 var copy = new List<BoundDevice>(devices);
-                var (tier, reason) = ClassifySafety(cls, guid, copy);
+                var (tier, role, reason) = ClassifySafety(cls, guid, copy);
                 results.Add(new DriverPackageItem
                 {
                     PublishedName = pub,
@@ -339,6 +358,7 @@ public static class DriverCleanupService
                     SignerName = signer,
                     Devices = copy,
                     SafetyTier = tier,
+                    ProtectedRole = role,
                     SafetyReason = reason
                 });
             }

@@ -99,7 +99,7 @@
                     <TextBox x:Name="SearchBox" Grid.Column="0"
                              PlaceholderText="Filter provider, INF, class, or device…"
                              TextChanged="Filter_Changed" />
-                    <CheckBox x:Name="UnusedOnlyCheck" Grid.Column="1" Content="Unused / ghost only"
+                    <CheckBox x:Name="UnusedOnlyCheck" Grid.Column="1" Content="Unused / disconnected only"
                               VerticalAlignment="Center"
                               Checked="Filter_Changed" Unchecked="Filter_Changed" />
                     <TextBlock x:Name="SummaryText" Grid.Column="2" Text="Scanning Driver Store…"
@@ -118,7 +118,7 @@
                         <controls:DataGridTextColumn Header="Provider" Binding="{Binding ProviderName}" Width="175" />
                         <controls:DataGridTextColumn Header="Class" Binding="{Binding ClassName}" Width="115" />
                         <controls:DataGridTextColumn Header="Version" Binding="{Binding DriverVersion}" Width="150" />
-                        <controls:DataGridTextColumn Header="Status" Binding="{Binding SafetyLabel}" Width="145" />
+                        <controls:DataGridTextColumn Header="Usage" Binding="{Binding SafetyLabel}" Width="155" />
                         <controls:DataGridTemplateColumn Header="Bound Devices" Width="*">
                             <controls:DataGridTemplateColumn.CellTemplate>
                                 <DataTemplate>

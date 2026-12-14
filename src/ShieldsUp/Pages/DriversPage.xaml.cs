@@ -101,10 +101,11 @@ public sealed partial class DriversPage : Page
         DriversGrid.ItemsSource = list;
 
         int totalUnused = _allDrivers.Count(d => d.SafetyTier == DriverSafetyTier.Unused);
-        int totalCritical = _allDrivers.Count(d => d.SafetyTier == DriverSafetyTier.Critical);
+        int totalInUse = _allDrivers.Count - totalUnused;
+        int totalProtected = _allDrivers.Count(d => d.SafetyTier == DriverSafetyTier.Critical);
         SummaryText.Text = list.Count == _allDrivers.Count
-            ? $"{_allDrivers.Count} third-party package(s) · {totalUnused} unused/ghost · {totalCritical} critical"
-            : $"Showing {list.Count} of {_allDrivers.Count} package(s) · {totalUnused} unused/ghost";
+            ? $"{_allDrivers.Count} package(s) · {totalUnused} unused/disconnected · {totalInUse} in use ({totalProtected} protected)"
+            : $"Showing {list.Count} of {_allDrivers.Count} package(s) · {totalUnused} unused/disconnected · {totalInUse} in use";
 
         UpdateSelectionButtons();
     }
@@ -112,6 +113,21 @@ public sealed partial class DriversPage : Page
     private void DriversGrid_SelectionChanged(object sender, SelectionChangedEventArgs e)
     {
         UpdateSelectionButtons();
+        if (!_busy)
+        {
+            var sel = DriversGrid.SelectedItem as DriverPackageItem;
+            ActionStatusText.Text = sel switch
+            {
+                null => "",
+                { SafetyTier: DriverSafetyTier.Critical } =>
+                    $"In use by {sel.ProtectedRole} hardware — protected from batch uninstall.",
+                { SafetyTier: DriverSafetyTier.ActivePeripheral } =>
+                    $"Currently in use by {sel.ActiveCount} active device(s).",
+                { GhostCount: > 0 } =>
+                    $"Disconnected leftover ({sel.GhostCount} not connected) — safe to remove.",
+                _ => "Unused Driver Store leftover — safe to remove."
+            };
+        }
     }
 
     private void UpdateSelectionButtons()
@@ -124,7 +140,7 @@ public sealed partial class DriversPage : Page
             int provCount = _allDrivers.Count(d =>
                 string.Equals(d.ProviderName, sel.ProviderName, StringComparison.OrdinalIgnoreCase) &&
                 d.SafetyTier != DriverSafetyTier.Critical);
-            UninstallProviderBtn.Content = $"Uninstall All by \"{TrimLabel(sel.ProviderName, 22)}\" ({provCount})";
+            UninstallProviderBtn.Content = $"Uninstall Safe by \"{TrimLabel(sel.ProviderName, 20)}\" ({provCount})";
             UninstallProviderBtn.IsEnabled = !_busy && provCount > 0;
         }
         else
@@ -142,9 +158,8 @@ public sealed partial class DriversPage : Page
         var msg = new StringBuilder();
         if (pkg.SafetyTier == DriverSafetyTier.Critical)
         {
-            msg.AppendLine("CRITICAL HARDWARE WARNING:");
+            msg.AppendLine($"This driver is currently in use by your {pkg.ProtectedRole} hardware.");
             msg.AppendLine(pkg.SafetyReason);
-            msg.AppendLine("Removing an active critical driver can cause black screen, loss of keyboard/mouse/network, or boot failure.");
             msg.AppendLine();
         }
         else if (pkg.SafetyTier == DriverSafetyTier.ActivePeripheral)
@@ -157,7 +172,7 @@ public sealed partial class DriversPage : Page
         msg.AppendLine($"Provider:  {pkg.ProviderName}");
         msg.AppendLine($"Class:     {pkg.ClassName}");
         msg.AppendLine($"Version:   {pkg.DriverVersion}");
-        msg.AppendLine($"Devices:   {pkg.ActiveCount} active, {pkg.GhostCount} ghost/disconnected");
+        msg.AppendLine($"Devices:   {pkg.ActiveCount} in use, {pkg.GhostCount} disconnected");
         if (pkg.Devices.Count > 0)
         {
             foreach (var d in pkg.Devices.Take(6))
@@ -166,13 +181,13 @@ public sealed partial class DriversPage : Page
                 msg.AppendLine($"  … and {pkg.Devices.Count - 6} more");
         }
         msg.AppendLine();
-        msg.Append("Shields Up will back up this driver package first, remove its bound/ghost device entries, and delete it from the Driver Store.");
+        msg.Append("Shields Up will back up this driver package first, remove its bound/disconnected device entries, and delete it from the Driver Store.");
 
         string title = pkg.SafetyTier == DriverSafetyTier.Critical
-            ? "⚠ Critical Driver Removal"
+            ? $"⚠ Driver Currently In Use ({pkg.ProtectedRole})"
             : "Uninstall Driver Package";
         string yesLabel = pkg.SafetyTier == DriverSafetyTier.Critical
-            ? "Backup & Force Uninstall"
+            ? "Backup & Uninstall Anyway"
             : "Backup & Uninstall";
 
         if (!await Helpers.Dialogs.Confirm(msg.ToString(), title, yes: yesLabel, no: "Cancel", defaultIsPrimary: false))
@@ -215,8 +230,8 @@ public sealed partial class DriversPage : Page
         if (targets.Count == 0)
         {
             await Helpers.Dialogs.Inform(
-                $"All {allByProv.Count} package(s) from \"{provider}\" are currently driving critical hardware and are protected from batch removal.",
-                "Protected Packages");
+                $"All {allByProv.Count} package(s) from \"{provider}\" are currently in use by core hardware and are protected from batch removal.",
+                "In-Use Core Hardware Drivers");
             return;
         }
 
@@ -230,7 +245,7 @@ public sealed partial class DriversPage : Page
         if (skippedCritical.Count > 0)
         {
             msg.AppendLine();
-            msg.AppendLine($"Skipping {skippedCritical.Count} active critical-hardware package(s) for safety.");
+            msg.AppendLine($"Skipping {skippedCritical.Count} in-use core hardware package(s) for safety.");
         }
         msg.AppendLine();
         msg.Append("Each package is exported to %ProgramData%\\ShieldsUp\\driver-backups before deletion.");
